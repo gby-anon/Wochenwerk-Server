@@ -401,12 +401,15 @@ test("Ctrl+Shift+F asks for the whole screen and keeps it lit, and asks again to
 /* ## Arriving */
 
 test("a first load that lost its bundle tries again by itself, and the board arrives", async ({ page }) => {
-  /* The wall at boot: the page came, the code behind it did not — the WLAN was
-     a second late. Nobody stands there to press F5. */
+  /* Reset the canonical server state before simulating a failed bundle request.
+     The first navigation establishes the origin; the second exercises the
+     watchdog without depending on data left by an earlier spec. */
   await offline(page);
+  await page.goto("/");
+  await seed(page, {});
   let refused = 0;
   await page.route("**/src/main.ts", route => (refused++ === 0 ? route.abort() : route.fallback()));
-  await page.goto("/");
+  await page.reload();
   await expect(page.getByText("Diese Woche ist noch nichts geplant.")).toBeVisible({ timeout: 15_000 });
   expect(refused).toBe(2);
 });
