@@ -12,6 +12,10 @@ services:
       - /opt/docker/stacks/wochenwerk/data:/data
     expose:
       - "3000"
+    # Optional: direct access without a reverse proxy.
+    # Restrict port 3000 to your trusted LAN using the host firewall.
+    # ports:
+    #   - "3000:3000"
     networks:
       - backend
 
