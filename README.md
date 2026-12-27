@@ -1,6 +1,6 @@
 # Wochenwerk
 
-Wochenwerk is a browser-only calendar-driven weekly board for young children: a TypeScript core with no DOM in it, and two pages drawn as Svelte 5 components on top ([ADR 003](docs/decisions/003-svelte-for-the-two-pages.md)). The calendar is authoritative; the child-facing board is its visual projection. Licensed METACOM symbols remain local and are never committed.
+Wochenwerk is a shared, calendar-driven weekly board for young children: a TypeScript core with no DOM in it, and two pages drawn as Svelte 5 components on top ([ADR 003](docs/decisions/003-svelte-for-the-two-pages.md)). The calendar is authoritative; the child-facing board is its visual projection. The server-backed version stores household data centrally in SQLite and synchronizes clients through the API and server-sent events (SSE). Licensed METACOM symbols remain local and are never committed.
 
 - [Product](docs/product.md)
 - [UX](docs/ux.md)
@@ -9,6 +9,7 @@ Wochenwerk is a browser-only calendar-driven weekly board for young children: a 
 - [Speech](docs/speech.md)
 - [Hardware](docs/hardware.md)
 - [Wandgerät einrichten](docs/wyse-einrichten.md)
+- [Server- und Docker-Setup](README-SERVER.md)
 
 ## Prerequisites
 
@@ -76,10 +77,10 @@ Baselines belong to the machine that drew them — these are a macOS Chromium's,
 - `/` — the board: the symbol view of the week, for the child
 - `/kalender/` — the calendar: a week grid of hours and columns, for parents
 
-Both read and write the same IndexedDB store, so a change in the calendar reaches the board within a minute. The board runs on the real wall clock: the current weekday, the dates of the week and the now state come from the system time, and it redraws on every minute boundary.
+Both pages use the shared server-backed household data. Changes are persisted in SQLite and synchronized to connected clients; SSE notifies clients when data changes. The board runs on the real wall clock: the current weekday, the dates of the week and the now state come from the system time, and it redraws on every minute boundary.
 
-Nothing is seeded. A new database is empty and the board says so until a week has been planned in the calendar — a household's own routine is what the board is for, and a mock one could not be told apart from it.
+Nothing is seeded. A new installation starts with an empty database and the board says so until a week has been planned in the calendar — a household's own routine is what the board is for, and a mock one could not be told apart from it.
 
 An open choice is answered with a physical card. The board reads the slot through a small bridge on the same machine — `tools/leser.py`, standard library only — which polls PC/SC and streams what lies in the slot to the page; see [hardware](docs/hardware.md) for why that is a device driver and not a server. Without a reader nothing is missing: the board runs, the question simply waits.
 
-Still missing: the shared folder that [ADR 002](docs/decisions/002-browser-only-and-a-shared-folder.md) proposes as the store. There is no server, no account and no authentication, and there is not meant to be.
+The server has no user login or authentication. Run it only on a trusted internal network and do not expose it directly to the Internet. See [Server- und Docker-Setup](README-SERVER.md) for deployment details.
