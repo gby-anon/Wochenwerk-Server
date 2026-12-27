@@ -15,20 +15,32 @@ test("field patches merge independent changes and publish them over SSE", async 
   await page.goto("/kalender/");
   const appointment = timed(TUESDAY, "10:00", "11:00", "Ausgangstermin");
   await seedRecord(page, appointment);
-  const event = page.evaluate(() => new Promise((resolve, reject) => {
+  const result = await page.evaluate(async id => {
     const source = new EventSource("/api/events");
-    const timeout = setTimeout(() => { source.close(); reject(new Error("SSE event timed out")); }, 5000);
-    source.onmessage = message => { const change = JSON.parse(message.data); if (change.id) { clearTimeout(timeout); source.close(); resolve(change); } };
-  }));
-  const patched = await page.evaluate(async id => {
-    const response = await fetch(`/api/records/appointments/${id}`, { method: "PATCH", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ patch: { set: { title: "Geändert", speech: "Bitte losgehen" } } }) });
-    return response.ok;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error("SSE connection timed out")), 5000);
+        source.onopen = () => { clearTimeout(timeout); resolve(); };
+        source.onerror = () => { clearTimeout(timeout); reject(new Error("SSE connection failed")); };
+      });
+      const event = new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error("SSE change event timed out")), 5000);
+        source.onmessage = message => {
+          const change = JSON.parse(message.data);
+          if (change.id === id) { clearTimeout(timeout); resolve(change); }
+        };
+      });
+      const response = await fetch(`/api/records/appointments/${id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ patch: { set: { title: "Geändert", speech: "Bitte losgehen" } } }),
+      });
+      if (!response.ok) throw new Error(`PATCH failed: ${response.status} ${await response.text()}`);
+      return { change: await event, record: await (await fetch(`/api/records/appointments/${id}`)).json() };
+    } finally { source.close(); }
   }, appointment.id);
-  expect(patched).toBe(true);
-  await expect(event).resolves.toMatchObject({ kind: "appointments", id: appointment.id, deleted: false });
-  const result = await page.request.get(`/api/records/appointments/${appointment.id}`);
-  expect((await result.json()).record).toMatchObject({ title: "Geändert", speech: "Bitte losgehen" });
+  expect(result.change).toMatchObject({ kind: "appointments", id: appointment.id, deleted: false });
+  expect(result.record.record).toMatchObject({ title: "Geändert", speech: "Bitte losgehen" });
 });
 async function seedRecord(page: Page, record: Appointment): Promise<void> {
   const result = await page.evaluate(async record => { const response = await fetch("/api/__test/reset", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ appointments: [record] }) }); return { ok: response.ok, status: response.status, text: await response.text() }; }, record);
