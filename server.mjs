@@ -1,4 +1,7 @@
 import { createServer } from 'node:http';
+import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { statSync } from 'node:fs';
+import { networkInterfaces } from 'node:os';
 import { existsSync } from 'node:fs';
 import { readFile, mkdir } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
@@ -27,6 +30,33 @@ CREATE TABLE IF NOT EXISTS change_log (
   id TEXT NOT NULL,
   deleted INTEGER NOT NULL DEFAULT 0
 );`);
+const startedAt = Date.now();
+db.exec(`CREATE TABLE IF NOT EXISTS admin_config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS admin_clients (id TEXT PRIMARY KEY, label TEXT NOT NULL, last_seen INTEGER NOT NULL);`);
+const configGet = db.prepare('SELECT value FROM admin_config WHERE key=?');
+const configSet = db.prepare('INSERT INTO admin_config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
+const clientUpsert = db.prepare('INSERT INTO admin_clients(id,label,last_seen) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label,last_seen=excluded.last_seen');
+const clientsList = db.prepare('SELECT id,label,last_seen FROM admin_clients WHERE last_seen>? ORDER BY last_seen DESC');
+const sessions = new Map();
+const loginAttempts = new Map();
+const sessionCookie = 'wochenwerk_admin';
+function cookieValue(req, name) {
+  const part = (req.headers.cookie || '').split(';').map(value => value.trim()).find(value => value.startsWith(name + '='));
+  return part ? decodeURIComponent(part.slice(name.length + 1)) : '';
+}
+function adminSession(req) {
+  const token = cookieValue(req, sessionCookie);
+  const expires = sessions.get(token);
+  if (!token || !expires || expires < Date.now()) { sessions.delete(token); return false; }
+  return true;
+}
+function setSession(res) {
+  const token = randomBytes(32).toString('hex');
+  sessions.set(token, Date.now() + 8 * 60 * 60 * 1000);
+  res.setHeader('set-cookie', `${sessionCookie}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800`);
+}
+function pinHash(pin, salt) { return scryptSync(pin, salt, 64).toString('hex'); }
+function validPin(pin) { return typeof pin === 'string' && /^\\d{6,12}$/.test(pin); }
 const getRecord = db.prepare('SELECT revision, payload, deleted FROM records WHERE kind=? AND id=?');
 const listRecords = db.prepare('SELECT kind,id,revision,payload FROM records WHERE deleted=0 ORDER BY kind,id');
 const putRecord = db.prepare(`INSERT INTO records(kind,id,revision,payload,deleted,updated_at) VALUES(?,?,?,?,0,datetime('now'))
@@ -102,6 +132,82 @@ function snapshot() {
 }
 const server = createServer(async (req,res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  if (url.pathname === '/api/admin/state' && req.method === 'GET') {
+    return json(res,200,{ configured: !!configGet.get('pin_hash') });
+  }
+  if (url.pathname === '/api/admin/setup' && req.method === 'POST') {
+    if (!sameOrigin(req)) return json(res,403,{error:'cross-origin request rejected'});
+    try {
+      const incoming=await body(req);
+      if (configGet.get('pin_hash')) return json(res,409,{error:'admin already configured'});
+      if (!validPin(incoming.pin)) return json(res,400,{error:'PIN muss aus 6 bis 12 Ziffern bestehen'});
+      const salt=randomBytes(16).toString('hex');
+      configSet.run('pin_salt',salt); configSet.run('pin_hash',pinHash(incoming.pin,salt));
+      setSession(res); return json(res,200,{ok:true});
+    } catch (error) { return json(res,400,{error:error.message || 'invalid request'}); }
+  }
+  if (url.pathname === '/api/admin/login' && req.method === 'POST') {
+    if (!sameOrigin(req)) return json(res,403,{error:'cross-origin request rejected'});
+    const key=req.socket.remoteAddress || 'unknown';
+    const attempts=loginAttempts.get(key) || { count:0, until:0 };
+    if (attempts.until > Date.now()) return json(res,429,{error:'Zu viele Versuche. Bitte später erneut versuchen.'});
+    try {
+      const incoming=await body(req), salt=configGet.get('pin_salt')?.value, expected=configGet.get('pin_hash')?.value;
+      if (!salt || !expected || !validPin(incoming.pin)) return json(res,401,{error:'PIN nicht korrekt'});
+      const actual=Buffer.from(pinHash(incoming.pin,salt),'hex'), wanted=Buffer.from(expected,'hex');
+      if (actual.length !== wanted.length || !timingSafeEqual(actual,wanted)) {
+        attempts.count++; if(attempts.count>=5){attempts.count=0;attempts.until=Date.now()+15*60*1000;} loginAttempts.set(key,attempts);
+        return json(res,401,{error:'PIN nicht korrekt'});
+      }
+      loginAttempts.delete(key); setSession(res); return json(res,200,{ok:true});
+    } catch (error) { return json(res,400,{error:error.message || 'invalid request'}); }
+  }
+  if (url.pathname === '/api/admin/logout' && req.method === 'POST') {
+    if (!sameOrigin(req)) return json(res,403,{error:'cross-origin request rejected'});
+    sessions.delete(cookieValue(req,sessionCookie));
+    res.setHeader('set-cookie', `${sessionCookie}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
+    return json(res,200,{ok:true});
+  }
+  if (url.pathname === '/api/admin/clients/heartbeat' && req.method === 'POST') {
+    if (!sameOrigin(req)) return json(res,403,{error:'cross-origin request rejected'});
+    try {
+      const incoming=await body(req);
+      if (typeof incoming.id !== 'string' || !/^[a-zA-Z0-9-]{8,80}$/.test(incoming.id)) return json(res,400,{error:'invalid client id'});
+      const label=typeof incoming.label === 'string' ? incoming.label.slice(0,80) : 'Browser';
+      clientUpsert.run(incoming.id,label,Date.now());
+      return json(res,200,{ok:true});
+    } catch (error) { return json(res,400,{error:error.message || 'invalid request'}); }
+  }
+  if (url.pathname === '/api/admin/status' && req.method === 'GET') {
+    if (!adminSession(req)) return json(res,401,{error:'admin authentication required'});
+    const counts=db.prepare('SELECT kind,COUNT(*) AS count FROM records WHERE deleted=0 GROUP BY kind').all();
+    const dbPath=join(dataDir,'wochenwerk.sqlite');
+    const interfaces=Object.values(networkInterfaces()).flat().filter(item=>item && item.family==='IPv4' && !item.internal).map(item=>item.address);
+    const configuredUrl=configGet.get('public_url')?.value || '';
+    const check=db.prepare('PRAGMA quick_check').get();
+    return json(res,200,{
+      uptimeSeconds:Math.floor((Date.now()-startedAt)/1000),
+      version:process.env.APP_VERSION || 'unbekannt',
+      databaseBytes:existsSync(dbPath) ? statSync(dbPath).size : 0,
+      databaseWritable:check?.quick_check === 'ok',
+      counts:Object.fromEntries(counts.map(item=>[item.kind,item.count])),
+      memoryBytes:process.memoryUsage().rss,
+      port,
+      addresses:interfaces,
+      publicUrl:configuredUrl,
+      clients:clientsList.all(Date.now()-5*60*1000)
+    });
+  }
+  if (url.pathname === '/api/admin/settings' && req.method === 'PUT') {
+    if (!sameOrigin(req)) return json(res,403,{error:'cross-origin request rejected'});
+    if (!adminSession(req)) return json(res,401,{error:'admin authentication required'});
+    try {
+      const incoming=await body(req), value=typeof incoming.publicUrl==='string' ? incoming.publicUrl.trim() : '';
+      if (value && (!/^https?:\\/\\//i.test(value) || value.length>300)) return json(res,400,{error:'Ungültige URL'});
+      configSet.run('public_url',value);
+      return json(res,200,{publicUrl:value});
+    } catch (error) { return json(res,400,{error:error.message || 'invalid request'}); }
+  }
   if (url.pathname === '/api/records' && req.method === 'GET') return json(res,200,{ revision: latestRevision.get().revision, records: snapshot() });
   if (url.pathname === '/api/bootstrap' && req.method === 'POST') {
     if (!sameOrigin(req)) return json(res,403,{error:'cross-origin request rejected'});
