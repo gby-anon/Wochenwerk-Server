@@ -19,7 +19,7 @@ Zulässige kinds: `appointments`, `series`, `cards`, `people`, `settings`.
 
 ## Konfliktverhalten
 
-Schreibzugriffe verwenden optimistische Versionsprüfung. Bei abweichender Revision antwortet die API mit HTTP 409. Der Client überschreibt den Serverdatensatz in diesem Fall nicht automatisch; der Konflikt wird in der Browserkonsole protokolliert und muss geprüft werden. Es gibt in dieser Fassung noch keine interaktive Konfliktauflösung.
+Schreibzugriffe werden feldweise zusammengeführt. Änderungen an unterschiedlichen Feldern desselben Datensatzes bleiben erhalten; wenn mehrere Clients dasselbe Feld ändern, gilt Last-Save-Wins für dieses Feld. Damit werden unabhängige Änderungen nicht durch einen veralteten vollständigen Datensatz überschrieben.
 
 ## Migration
 
