@@ -1,9 +1,9 @@
 # Wochenwerk Server deployment
 
-This fork runs the calendar and board from one Node.js service. Household data is
-stored centrally in SQLite at `/data/wochenwerk.sqlite`. The same service serves
-the frontend and the REST API; server-sent events (SSE) notify connected clients
-about changes.
+This repository contains the server-backed implementation of Wochenwerk. One
+Node.js service serves the frontend and REST API; household data is stored
+centrally in SQLite at `/data/wochenwerk.sqlite`. Server-sent events (SSE)
+notify connected clients about changes.
 
 ## Requirements
 
@@ -12,7 +12,7 @@ about changes.
 - A trusted internal network
 - An existing Docker network named `backend` when using a reverse proxy attached
   to that network (for example, Nginx Proxy Manager)
-- Access to the private Docker Hub image
+- Access to the public Docker Hub image
 
 The Compose file stores persistent data in a `data/` directory next to
 `compose.yaml`. You can keep the deployment files wherever it suits your system;
@@ -28,11 +28,9 @@ DOCKERHUB_USERNAME=your-dockerhub-username
 WOCHENWERK_TAG=latest
 ```
 
-Authenticate to Docker Hub using a personal access token with read access:
-
-```bash
-sudo docker login -u your-dockerhub-username
-```
+The image is public, so no Docker Hub login is required on the deployment host.
+The namespace must match the Docker Hub account that owns the
+`wochenwerk-server` repository.
 
 Create the persistent data directory and make it writable by the container's
 unprivileged Node.js user (UID/GID 1000):
@@ -66,7 +64,7 @@ sudo docker compose logs -f wochenwerk
 ## Test an open pull request
 
 For pull requests originating from a branch in this repository, GitHub Actions
-builds and publishes a private test image tagged with the PR number, for example
+builds and publishes a test image tagged with the PR number, for example
 `pr-8`. Pull requests from forks are built without publishing secrets or images.
 
 Set the desired tag in the `.env` file:
@@ -131,7 +129,7 @@ not expose this port or the unauthenticated application to the Internet.
   file while the application is running; committed changes may still be in the WAL file.
 - The JSON export in the application is an additional recovery option, not a
   replacement for a consistent database backup.
-- Every push to `main` publishes a new private `latest` image. Git tags starting
+- Every push to `main` publishes a new `latest` image. Git tags starting
   with `v` also publish version tags.
 - Update the running container from the deployment directory:
 
