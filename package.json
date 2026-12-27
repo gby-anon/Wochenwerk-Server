@@ -3,12 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=22.18.0"
   },
   "scripts": {
     "dev": "node ./node_modules/vite/bin/vite.js",
     "build": "node ./node_modules/vite/bin/vite.js build",
-    "start": "node ./node_modules/vite/bin/vite.js preview",
+    "start": "node ./server.mjs",
     "test": "node tools/no-private.mjs && vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",

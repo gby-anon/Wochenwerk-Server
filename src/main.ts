@@ -2,9 +2,8 @@ import "./style.css";
 /* Vollbild and staying lit: the screen the week is on, which is not the week. */
 import "./screen.js";
 import { mount } from "svelte";
-import { pullFromFolder, settings, whenStuck } from "./db.js";
-import { ablage, adopted, watchFolder } from "./folder.js";
-import { watchReach } from "./reaching.svelte.js";
+import { initializeServerSync, settings, whenStuck } from "./db.js";
+
 import { preferRendering, restore } from "./symbols.js";
 import { listen } from "./reader.js";
 import Board from "./board/Board.svelte";
@@ -61,11 +60,11 @@ watchVersion({
 });
 
 await restore().catch(() => false);
+await initializeServerSync();
 /* Where a folder is the store, it is read before anything is drawn, and watched
    afterwards: another household member editing on another machine is the reason
    a folder was chosen at all. */
-await ablage.restore().catch(() => null);
-await pullFromFolder().catch(() => undefined);
+
 /* The board resolves references rather than searching, but a reference whose
    qualified path no longer matches is looked up by name — and that lookup answers
    in index order unless it is told which fassung was meant. See `urlFor`. */
@@ -80,15 +79,3 @@ const ready = keepReady({ voice: async () => (await settings()).voice, prepare: 
 everyMinute(async () => { await redraw(); void ready(); });
 /* Und der Leser, falls auf dieser Maschine eine Brücke läuft. */
 listen();
-/* Somebody else's edit, arriving as a file that changed under this browser. Asked
-   again on every settling, because a board that booted while the share was away
-   was answered `false` here and then never watched at all — see kalender.ts. */
-let watching = false;
-const watchOnceAdopted = async () => {
-  if (!watching && (watching = await adopted())) watchFolder(() => pullFromFolder().then(redraw));
-};
-await watchOnceAdopted();
-/* The board plans nothing, but it does write: a card laid at the slot answers a
-   choice, and that answer is a record like any other. So it owes the folder the
-   same duty, and reaches for it the same way. */
-watchReach(() => { void redraw(); void watchOnceAdopted(); });

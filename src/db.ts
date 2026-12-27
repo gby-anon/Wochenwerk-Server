@@ -252,6 +252,178 @@ export const uuid = () => crypto.randomUUID();
 const changed = changes();
 export const onChanged = changed.onChanged;
 
+/* Server mode: SQLite is canonical. IndexedDB is a local read/write mirror;
+   individual records are exchanged with optimistic per-record revisions. */
+type ServerKind = "appointments" | "series" | "cards" | "people" | "settings";
+const serverStores: Record<ServerKind, Kept | "settings"> = {
+  appointments: "appointments", series: "series", cards: "cards", people: "people", settings: "settings",
+};
+const serverRevisions = new Map<string, number>();
+let serverHydrating = false;
+let serverStarted = false;
+let serverEvents: EventSource | undefined;
+let serverQueue: Promise<void> = Promise.resolve();
+const serverKey = (kind: ServerKind, id: string) => `${kind}/${id}`;
+
+async function localServerRecords() {
+  const database = await db();
+  const [appointments, series, cards, people, settings] = await Promise.all([
+    database.getAll("appointments"), database.getAll("series"), database.getAll("cards"),
+    database.getAll("people"), database.get("settings", ONLY),
+  ]);
+  return [
+    ...appointments.map(record => ({ kind: "appointments", record })),
+    ...series.map(record => ({ kind: "series", record })),
+    ...cards.map(record => ({ kind: "cards", record })),
+    ...people.map(record => ({ kind: "people", record })),
+    { kind: "settings", record: settings ?? { id: ONLY, updatedAt: 0 } },
+  ];
+}
+
+async function applyServerRecord(kind: ServerKind, id: string, record: any | null): Promise<void> {
+  const database = await db();
+  serverHydrating = true;
+  try {
+    const store = serverStores[kind];
+    if (record) await database.put(store as never, record as never);
+    else await database.delete(store as never, id as never);
+    changed.touched();
+  } finally { serverHydrating = false; }
+}
+
+async function readServerRecord(kind: ServerKind, id: string): Promise<void> {
+  const response = await fetch(`/api/records/${kind}/${encodeURIComponent(id)}`, { cache: "no-store" });
+  if (response.status === 404) {
+    const missing = await response.json() as { revision?: number };
+    await applyServerRecord(kind, id, null);
+    serverRevisions.set(serverKey(kind,id), missing.revision ?? 0);
+    return;
+  }
+  if (!response.ok) throw new Error(`Serverdatensatz konnte nicht gelesen werden (${response.status}).`);
+  const result = await response.json() as { revision: number; record: any };
+  await applyServerRecord(kind, id, result.record);
+  serverRevisions.set(serverKey(kind,id), result.revision);
+}
+
+type FieldPatch = { set: Record<string, unknown>; remove: string[][] };
+function isRecordObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function makeFieldPatch(before: any | null, after: any): FieldPatch {
+  const patch: FieldPatch = { set: {}, remove: [] };
+  const walk = (oldValue: any, newValue: any, target: Record<string, unknown>, path: string[]) => {
+    const oldObject = isRecordObject(oldValue);
+    const newObject = isRecordObject(newValue);
+    if (oldObject && newObject) {
+      for (const key of Object.keys(oldValue)) {
+        if (!(key in newValue)) patch.remove.push([...path, key]);
+      }
+      for (const [key, value] of Object.entries(newValue)) {
+        if (!(key in oldValue)) target[key] = value;
+        else if (isRecordObject(value) && isRecordObject(oldValue[key])) {
+          const nested: Record<string, unknown> = {};
+          walk(oldValue[key], value, nested, [...path, key]);
+          if (Object.keys(nested).length) target[key] = nested;
+        } else if (JSON.stringify(oldValue[key]) !== JSON.stringify(value)) {
+          target[key] = value;
+        }
+      }
+      return;
+    }
+    if (JSON.stringify(oldValue) !== JSON.stringify(newValue)) {
+      if (path.length) target[path[path.length - 1]] = newValue;
+    }
+  };
+  if (before === null) patch.set = after;
+  else walk(before, after, patch.set, []);
+  return patch;
+}
+
+async function writeServerRecord(kind: ServerKind, id: string, record: any | null, before: any | null): Promise<void> {
+  if (!serverStarted || serverHydrating) return;
+  if (record === null) {
+    const key = serverKey(kind,id);
+    const expectedRevision = serverRevisions.get(key) ?? 0;
+    const response = await fetch(`/api/records/${kind}/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ expectedRevision }),
+    });
+    if (response.status === 409) {
+      await readServerRecord(kind,id);
+      return;
+    }
+    if (!response.ok) throw new Error(`Serverdatensatz konnte nicht gelöscht werden (${response.status}).`);
+    const result = await response.json() as { revision: number };
+    serverRevisions.set(key,result.revision);
+    return;
+  }
+  const key = serverKey(kind,id);
+  const patch = makeFieldPatch(before,record);
+  if (!Object.keys(patch.set).length && !patch.remove.length) return;
+  const response = await fetch(`/api/records/${kind}/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ patch }),
+  });
+  if (!response.ok) throw new Error(`Serverdatensatz konnte nicht gespeichert werden (${response.status}).`);
+  const result = await response.json() as { revision: number };
+  serverRevisions.set(key,result.revision);
+}
+
+function queueServerRecord(kind: ServerKind, id: string, record: any | null, before: any | null = null): void {
+  if (serverHydrating || !serverStarted) return;
+  serverQueue = serverQueue.then(() => writeServerRecord(kind,id,record,before))
+    .catch(error => console.error("Wochenwerk: Datensatz-Synchronisierung fehlgeschlagen", error));
+}
+
+async function syncAllServerRecords(): Promise<void> {
+  if (!serverStarted) return;
+  const response = await fetch("/api/records", { cache: "no-store" });
+  if (!response.ok) throw new Error(`Serverbestand konnte nicht gelesen werden (${response.status}).`);
+  const remote = await response.json() as { records: { kind: ServerKind; id: string; revision: number }[] };
+  const local = await localServerRecords();
+  const localKeys = new Set(local.map(item => serverKey(item.kind as ServerKind,item.record.id)));
+  for (const item of local) await writeServerRecord(item.kind as ServerKind,item.record.id,item.record,null);
+  for (const item of remote.records) if (!localKeys.has(serverKey(item.kind,item.id))) {
+    serverRevisions.set(serverKey(item.kind,item.id),item.revision);
+    await writeServerRecord(item.kind,item.id,null,null);
+  }
+}
+
+/** Initialize the local mirror from SQLite and subscribe to other clients. */
+export async function initializeServerSync(): Promise<void> {
+  if (serverStarted) return;
+  const response = await fetch("/api/records", { cache: "no-store" });
+  if (!response.ok) throw new Error(`Wochenwerk-Server nicht erreichbar (${response.status}).`);
+  let state = await response.json() as { revision: number; records: { kind: ServerKind; id: string; revision: number; record: any }[] };
+  if (state.records.length === 0) {
+    const bootstrap = await fetch("/api/bootstrap", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ records: await localServerRecords() }) });
+    if (!bootstrap.ok) throw new Error(`Serverinitialisierung fehlgeschlagen (${bootstrap.status}).`);
+    state = await bootstrap.json();
+  }
+  serverHydrating = true;
+  try {
+    const database = await db();
+    const tx = database.transaction(["appointments", "series", "cards", "people", "settings"], "readwrite");
+    for (const name of ["appointments", "series", "cards", "people", "settings"] as const) await tx.objectStore(name).clear();
+    for (const item of state.records) {
+      serverRevisions.set(serverKey(item.kind,item.id),item.revision);
+      await tx.objectStore(serverStores[item.kind] as never).put(item.record as never);
+    }
+    await tx.done;
+    changed.touched();
+  } finally { serverHydrating = false; }
+  serverStarted = true;
+  serverEvents = new EventSource("/api/events");
+  serverEvents.onmessage = event => {
+    try {
+      const message = JSON.parse(event.data) as { kind?: ServerKind; id?: string };
+      if (message.kind && message.id) void readServerRecord(message.kind,message.id).catch(error => console.error(error));
+    } catch (error) { console.error("Wochenwerk: Ungültige Servermeldung", error); }
+  };
+}
+
 /* Every mutation goes through these two, so a household that has connected a
    folder never has a record in one place and not the other. Where no folder is
    connected they write to IndexedDB and stop, which is the same code path with
@@ -280,6 +452,7 @@ async function keep<T extends Filed>(store: Kept, record: T, from?: number): Pro
   await writing.done;
   send(KIND[store], record.id);
   changed.touched();
+  queueServerRecord(store, record.id, saving, before ?? null);
 }
 async function dropRecord(store: Kept, id: string): Promise<void> {
   const writing = (await db()).transaction([store, "waiting"] as never, "readwrite");
@@ -290,6 +463,7 @@ async function dropRecord(store: Kept, id: string): Promise<void> {
   await writing.done;
   send(KIND[store], id);
   changed.touched();
+  queueServerRecord(store, id, null);
 }
 
 /* A save made to a version this browser has since replaced with a newer one
@@ -878,6 +1052,7 @@ export async function importAll(backup: Backup): Promise<number> {
      through would hold half of it. Without this a restore or an emptied calendar was
      the one change the standing backup never heard of. */
   changed.touched();
+  if (added) void syncAllServerRecords();
   return added;
 }
 
@@ -919,6 +1094,7 @@ export async function clearAll(): Promise<void> {
   await settled("karten", "*", false, await pushKind("karten", []));
   await settled("personen", "*", false, await pushKind("personen", []));
   changed.touched();
+  void syncAllServerRecords();
 }
 /* One household, so one record, under a constant key. A settings store keyed by
    anything else would be a store of settings, which is how a second answer to the
