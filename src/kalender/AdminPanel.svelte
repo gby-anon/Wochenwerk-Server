@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   let { onclose }: { onclose: () => void } = $props();
-  type Status = { uptimeSeconds:number; version:string; databaseBytes:number; databaseWritable:boolean; counts:Record<string,number>; memoryBytes:number; port:number; addresses:string[]; publicUrl:string; clients:{id:string;label:string;last_seen:number}[] };
+  type Status = { uptimeSeconds:number; version:string; databaseBytes:number; databaseWritable:boolean; counts:Record<string,number>; memoryBytes:number; port:number; detectedUrl:string; publicUrl:string; clients:{id:string;label:string;last_seen:number}[] };
   let configured = $state<boolean | null>(null);
   let authenticated = $state(false);
   let pin = $state("");
@@ -82,8 +82,8 @@
         <dt>Termine</dt><dd>{status.counts.appointments??0}</dd><dt>Serien</dt><dd>{status.counts.series??0}</dd><dt>Karten</dt><dd>{status.counts.cards??0}</dd><dt>Personen</dt><dd>{status.counts.people??0}</dd>
       </dl></article>
       <article class="admin__card"><h2>Netzwerkzugriff</h2>
-        <p>Automatisch erkannte IPv4-Adressen</p>
-        {#each status.addresses as address}<p><code>http://{address}:{status.port}/kalender/</code></p>{/each}
+        <p>Aus dem aktuellen Zugriff erkannte Adresse</p>
+        {#if status.detectedUrl}<p><code>{status.detectedUrl}</code></p>{:else}<p>Keine Adresse erkannt.</p>{/if}
         <label>Öffentliche Zugriffs-URL<input type="url" placeholder="https://wochenwerk.lan" bind:value={publicUrl}/></label>
         <button class="btn primary sm" onclick={saveUrl}>Adresse speichern</button>
         <p class="admin__hint">Bei Verwendung eines Reverse Proxys hier dessen interne URL eintragen.</p>

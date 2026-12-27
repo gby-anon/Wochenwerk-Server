@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS change_log (
   deleted INTEGER NOT NULL DEFAULT 0
 );`);
 const startedAt = Date.now();
+const packageInfo = JSON.parse(await readFile(join(root,'package.json'),'utf8'));
 db.exec(`CREATE TABLE IF NOT EXISTS admin_config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS admin_clients (id TEXT PRIMARY KEY, label TEXT NOT NULL, last_seen INTEGER NOT NULL);`);
 const configGet = db.prepare('SELECT value FROM admin_config WHERE key=?');
@@ -182,18 +183,20 @@ const server = createServer(async (req,res) => {
     if (!adminSession(req)) return json(res,401,{error:'admin authentication required'});
     const counts=db.prepare('SELECT kind,COUNT(*) AS count FROM records WHERE deleted=0 GROUP BY kind').all();
     const dbPath=join(dataDir,'wochenwerk.sqlite');
-    const interfaces=Object.values(networkInterfaces()).flat().filter(item=>item && item.family==='IPv4' && !item.internal).map(item=>item.address);
+    const forwardedProto=String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+    const protocol=forwardedProto==='https' || req.socket.encrypted ? 'https' : 'http';
+    const detectedUrl=req.headers.host ? `${protocol}://${req.headers.host}/kalender/` : '';
     const configuredUrl=configGet.get('public_url')?.value || '';
     const check=db.prepare('PRAGMA quick_check').get();
     return json(res,200,{
       uptimeSeconds:Math.floor((Date.now()-startedAt)/1000),
-      version:process.env.APP_VERSION || 'unbekannt',
-      databaseBytes:existsSync(dbPath) ? statSync(dbPath).size : 0,
+      version:process.env.APP_VERSION || packageInfo.version || 'unbekannt',
+      databaseBytes:existsSync(dbPath) ? statSync(dbPath).size + (existsSync(dbPath+'-wal') ? statSync(dbPath+'-wal').size : 0) : 0,
       databaseWritable:check?.quick_check === 'ok',
       counts:Object.fromEntries(counts.map(item=>[item.kind,item.count])),
       memoryBytes:process.memoryUsage().rss,
       port,
-      addresses:interfaces,
+      detectedUrl,
       publicUrl:configuredUrl,
       clients:clientsList.all(Date.now()-5*60*1000)
     });
