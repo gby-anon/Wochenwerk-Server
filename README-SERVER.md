@@ -13,25 +13,27 @@ about changes.
 - An existing Docker network named `backend` when using a reverse proxy attached
   to that network (for example, Nginx Proxy Manager)
 
-The supplied Compose file uses `/opt/docker/stacks/wochenwerk/data` on the host
-for persistent database storage. Change the bind-mount path in `compose.yaml`
-if you want to use another location.
+The Compose file stores persistent data in a `data/` directory next to
+`compose.yaml`. You can keep the repository wherever it suits your system; no
+fixed host installation path is required.
 
 ## Install
 
-Clone the repository and prepare the persistent data directory:
+Clone the repository and enter the checkout directory:
 
 ```bash
 git clone https://github.com/gby-anon/Wochenwerk-Server.git
 cd Wochenwerk-Server
-
-sudo mkdir -p /opt/docker/stacks/wochenwerk/data
-sudo chown -R 1000:1000 /opt/docker/stacks/wochenwerk/data
-sudo chmod 750 /opt/docker/stacks/wochenwerk/data
 ```
 
-The container runs as the Node image's unprivileged user (UID/GID 1000), so the
-host directory must be writable by that user.
+Create the persistent data directory and make it writable by the container's
+unprivileged Node.js user (UID/GID 1000):
+
+```bash
+sudo mkdir -p ./data
+sudo chown -R 1000:1000 ./data
+sudo chmod 750 ./data
+```
 
 If you use a reverse proxy, ensure that its Docker network exists. Create it once
 if necessary:
@@ -40,7 +42,11 @@ if necessary:
 sudo docker network create backend
 ```
 
-Deploy the application:
+If your reverse proxy uses a different Docker network, change the network name
+in `compose.yaml` to match that existing network and attach both containers to
+it.
+
+Deploy the application from the directory containing `compose.yaml`:
 
 ```bash
 sudo docker compose up -d --build
@@ -58,14 +64,14 @@ In Nginx Proxy Manager (or an equivalent reverse proxy), configure the upstream:
 - Scheme: `http`
 - Forward hostname: `wochenwerk`
 - Forward port: `3000`
-- Proxy and application container must share the `backend` network
+- Proxy and application container must share the same Docker network
 
 Terminate HTTPS at the reverse proxy. Restrict access to the intended internal
 network/VLAN using the proxy and firewall.
 
 ## Direct access without a reverse proxy
 
-For a small trusted LAN without a reverse proxy, the application can publish port
+For a trusted LAN without a reverse proxy, the application can publish port
 `3000` on the Docker host. In `compose.yaml`, uncomment the optional port mapping
 under the `wochenwerk` service:
 
@@ -74,7 +80,7 @@ ports:
   - "3000:3000"
 ```
 
-Then apply the change:
+Then apply the change from the directory containing `compose.yaml`:
 
 ```bash
 sudo docker compose up -d
@@ -86,18 +92,18 @@ not expose this port or the unauthenticated application to the Internet.
 
 ## Data, backups and updates
 
-- Persistent database: `/opt/docker/stacks/wochenwerk/data/wochenwerk.sqlite`
-  on the host, mounted as `/data/wochenwerk.sqlite` in the container.
+- Persistent database: `data/wochenwerk.sqlite` next to `compose.yaml` on the
+  host, mounted as `/data/wochenwerk.sqlite` in the container.
+- Keep the `data/` directory out of version control; it contains household data.
 - SQLite uses WAL mode. Use a SQLite-aware backup method (for example, SQLite's
   online backup API or `VACUUM INTO`) rather than copying only the main database
   file while the application is running; committed changes may still be in the
   WAL file.
 - The JSON export in the application is an additional recovery option, not a
   replacement for a consistent database backup.
-- To update an existing checkout:
+- To update an existing checkout, run these commands from its directory:
 
 ```bash
-cd /opt/docker/stacks/wochenwerk
 git pull
 sudo docker compose up -d --build
 ```
