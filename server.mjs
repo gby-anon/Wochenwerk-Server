@@ -36,6 +36,27 @@ const listeners = new Set();
 const allowedKinds = new Set(['appointments','series','cards','people','settings']);
 const nextRevision = db.prepare('INSERT INTO change_log(kind,id,deleted) VALUES(?,?,?)');
 const latestRevision = db.prepare('SELECT COALESCE(MAX(revision),0) AS revision FROM change_log');
+
+ // Expire archived appointments after 90 days; publish normal tombstones so
+ // connected clients remove the corresponding IndexedDB mirror records.
+const purgeExpiredAppointments = () => {
+  const cutoff = Date.now() - 90 * 24 * 60 * 60 * 1000;
+  const expired = db.prepare("SELECT id, revision FROM records WHERE kind='appointments' AND deleted=0 AND CAST(json_extract(payload, '$.archivedAt') AS INTEGER) <= ?").all(cutoff);
+  if (!expired.length) return;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const row of expired) {
+      deleteRecord.run(row.revision + 1, 'appointments', row.id);
+      nextRevision.run('appointments', row.id, 1);
+    }
+    db.exec('COMMIT');
+  } catch (error) { db.exec('ROLLBACK'); throw error; }
+  for (const row of expired) publish({ kind: 'appointments', id: row.id, revision: row.revision + 1, deleted: true });
+};
+purgeExpiredAppointments();
+const purgeTimer = setInterval(purgeExpiredAppointments, 6 * 60 * 60 * 1000);
+purgeTimer.unref();
+
 // One-time migration from the earlier snapshot prototype, preserving its data.
 const legacy = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='household_state'").get();
 if (legacy) {
