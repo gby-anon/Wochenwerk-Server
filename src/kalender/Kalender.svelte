@@ -23,7 +23,7 @@
   onMount(() => {
     let id: string;
     try { id=localStorage.getItem("wochenwerk.client-id") || crypto.randomUUID(); localStorage.setItem("wochenwerk.client-id",id); } catch { return; }
-    const label=/Edg\\//.test(navigator.userAgent)?"Edge":/Firefox\\//.test(navigator.userAgent)?"Firefox":/Chrome\\//.test(navigator.userAgent)?"Chrome":/Safari\\//.test(navigator.userAgent)?"Safari":"Browser";
+    const label=/Edg\//.test(navigator.userAgent)?"Edge":/Firefox\//.test(navigator.userAgent)?"Firefox":/Chrome\//.test(navigator.userAgent)?"Chrome":/Safari\//.test(navigator.userAgent)?"Safari":"Browser";
     const ping=()=>fetch("/api/admin/clients/heartbeat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({id,label})}).catch(()=>undefined);
     void ping(); const timer=setInterval(ping,60_000); return ()=>clearInterval(timer);
   });

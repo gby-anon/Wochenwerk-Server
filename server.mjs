@@ -56,7 +56,7 @@ function setSession(res) {
   res.setHeader('set-cookie', `${sessionCookie}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800`);
 }
 function pinHash(pin, salt) { return scryptSync(pin, salt, 64).toString('hex'); }
-function validPin(pin) { return typeof pin === 'string' && /^\\d{6,12}$/.test(pin); }
+function validPin(pin) { return typeof pin === 'string' && /^\d{6,12}$/.test(pin); }
 const getRecord = db.prepare('SELECT revision, payload, deleted FROM records WHERE kind=? AND id=?');
 const listRecords = db.prepare('SELECT kind,id,revision,payload FROM records WHERE deleted=0 ORDER BY kind,id');
 const putRecord = db.prepare(`INSERT INTO records(kind,id,revision,payload,deleted,updated_at) VALUES(?,?,?,?,0,datetime('now'))
@@ -205,7 +205,7 @@ const server = createServer(async (req,res) => {
     if (!adminSession(req)) return json(res,401,{error:'admin authentication required'});
     try {
       const incoming=await body(req), value=typeof incoming.publicUrl==='string' ? incoming.publicUrl.trim() : '';
-      if (value && (!/^https?:\\/\\//i.test(value) || value.length>300)) return json(res,400,{error:'Ungültige URL'});
+      if (value && (!/^https?:\/\//i.test(value) || value.length>300)) return json(res,400,{error:'Ungültige URL'});
       configSet.run('public_url',value);
       return json(res,200,{publicUrl:value});
     } catch (error) { return json(res,400,{error:error.message || 'invalid request'}); }
