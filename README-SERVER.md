@@ -25,6 +25,7 @@ Create a `.env` file next to it with your Docker Hub namespace:
 
 ```dotenv
 DOCKERHUB_USERNAME=your-dockerhub-username
+WOCHENWERK_TAG=latest
 ```
 
 Authenticate to Docker Hub using a personal access token with read access:
@@ -61,6 +62,28 @@ sudo docker compose up -d
 sudo docker compose ps
 sudo docker compose logs -f wochenwerk
 ```
+
+## Test an open pull request
+
+For pull requests originating from a branch in this repository, GitHub Actions
+builds and publishes a private test image tagged with the PR number, for example
+`pr-8`. Pull requests from forks are built without publishing secrets or images.
+
+Set the desired tag in the `.env` file:
+
+```dotenv
+WOCHENWERK_TAG=pr-8
+```
+
+Then update the container:
+
+```bash
+sudo docker compose pull
+sudo docker compose up -d
+```
+
+After testing, set `WOCHENWERK_TAG=latest` again to return to the stable main
+image. The SQLite data directory is unchanged when switching image tags.
 
 ## Access through a reverse proxy
 

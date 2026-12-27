@@ -1,6 +1,6 @@
 services:
   wochenwerk:
-    image: ${DOCKERHUB_USERNAME:?Set DOCKERHUB_USERNAME in .env}/wochenwerk:latest
+    image: ${DOCKERHUB_USERNAME:?Set DOCKERHUB_USERNAME in .env}/wochenwerk:${WOCHENWERK_TAG:-latest}
     container_name: wochenwerk
     restart: unless-stopped
     environment:
