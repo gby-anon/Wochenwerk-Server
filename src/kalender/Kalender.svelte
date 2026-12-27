@@ -17,6 +17,16 @@
   import WeekGrid from "./WeekGrid.svelte";
   import { blankAppointment, editAppointment } from "./appointment.svelte.js";
   import { openSettings } from "./settings.svelte.js";
+  import { onMount } from "svelte";
+  import AdminPanel from "./AdminPanel.svelte";
+  let adminOpen = $state(false);
+  onMount(() => {
+    let id: string;
+    try { id=localStorage.getItem("wochenwerk.client-id") || crypto.randomUUID(); localStorage.setItem("wochenwerk.client-id",id); } catch { return; }
+    const label=/Edg\//.test(navigator.userAgent)?"Edge":/Firefox\//.test(navigator.userAgent)?"Firefox":/Chrome\//.test(navigator.userAgent)?"Chrome":/Safari\//.test(navigator.userAgent)?"Safari":"Browser";
+    const ping=()=>fetch("/api/admin/clients/heartbeat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({id,label})}).catch(()=>undefined);
+    void ping(); const timer=setInterval(ping,60_000); return ()=>clearInterval(timer);
+  });
 
   let line: HTMLElement;
   let talk: ReturnType<typeof announcer> | undefined;
@@ -153,10 +163,10 @@
   }));
 </script>
 
-<div class="shell">
+{#if adminOpen}<AdminPanel onclose={() => adminOpen = false} />{:else}<div class="shell">
   <header class="topbar">
     <div class="topbar__nav"><button class="btn quiet icon" type="button" onclick={() => void step(-1)}>‹</button><button class="btn quiet icon" type="button" onclick={() => void step(1)}>›</button><button class="btn quiet sm" type="button" onclick={() => void step(0)}>Heute</button><b>{label}</b>{#if busy}<span class="syncing" role="status">Abgleich mit dem Ordner …</span>{/if}</div>
-    <div class="topbar__nav"><a class="btn quiet sm" href={import.meta.env.BASE_URL} target="_blank" rel="noopener">Symbolansicht ↗</a><button class="btn quiet sm" type="button" onclick={() => openSettings(say)}>Einstellungen</button><button class="btn primary sm" type="button" onclick={() => editAppointment(blankAppointment(dayInView()), false, reload)}>＋ Termin</button></div>
+    <div class="topbar__nav"><a class="btn quiet sm" href={import.meta.env.BASE_URL} target="_blank" rel="noopener">Symbolansicht ↗</a><button class="btn quiet sm" type="button" onclick={() => openSettings(say)}>Einstellungen</button><button class="btn quiet sm" type="button" onclick={() => adminOpen = true}>Administration</button><button class="btn primary sm" type="button" onclick={() => editAppointment(blankAppointment(dayInView()), false, reload)}>＋ Termin</button></div>
   </header>
   <!-- The page's work, and the only element on it that is. The mount point used
        to be the `<main>` and everything was inside it, including what is now the
@@ -237,4 +247,4 @@
     <a href="https://github.com/Lautstark/Wochenwerk" target="_blank" rel="noreferrer noopener">Quellcode</a>
   </Footer>
 </div>
-<Legal bind:page={legal} />
+<Legal bind:page={legal} />{/if}
