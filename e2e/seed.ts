@@ -111,22 +111,24 @@ export async function seed(page: Page, data: Seed): Promise<void> {
 }
 
 /** The board at `/`, empty or with a week in it. */
-export async function openBoard(page: Page, data?: Seed): Promise<void> {
+export async function openBoard(page: Page, data: Seed = {}): Promise<void> {
   await offline(page);
+  /* Establish the app origin before calling the test API. Reset even for an
+     empty fixture: server state is shared by all pages in this test process. */
   await page.goto("/");
-  await expect(page.getByText("Diese Woche ist noch nichts geplant.")).toBeVisible();
-  if (!data) return;
   await seed(page, data);
   await page.reload();
-  if (data.appointments?.length || data.series?.length) await expect(board(page).getByText("DI", { exact: true })).toBeVisible();
+  if (data.appointments?.length || data.series?.length) {
+    await expect(board(page).getByText("DI", { exact: true })).toBeVisible();
+  } else {
+    await expect(page.getByText("Diese Woche ist noch nichts geplant.")).toBeVisible();
+  }
 }
 
 /** The calendar at `/kalender/`, empty or with a week in it. */
-export async function openCalendar(page: Page, data?: Seed): Promise<void> {
+export async function openCalendar(page: Page, data: Seed = {}): Promise<void> {
   await offline(page);
   await page.goto("/kalender/");
-  await expect(page.getByRole("button", { name: "＋ Termin" })).toBeVisible();
-  if (!data) return;
   await seed(page, data);
   await page.reload();
   await expect(page.getByRole("button", { name: "＋ Termin" })).toBeVisible();
