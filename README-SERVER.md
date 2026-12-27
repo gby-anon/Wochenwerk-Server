@@ -12,18 +12,25 @@ about changes.
 - A trusted internal network
 - An existing Docker network named `backend` when using a reverse proxy attached
   to that network (for example, Nginx Proxy Manager)
+- Access to the private Docker Hub image
 
 The Compose file stores persistent data in a `data/` directory next to
-`compose.yaml`. You can keep the repository wherever it suits your system; no
-fixed host installation path is required.
+`compose.yaml`. You can keep the deployment files wherever it suits your system;
+no fixed host installation path is required.
 
 ## Install
 
-Clone the repository and enter the checkout directory:
+Download the deployment files and enter the directory containing `compose.yaml`.
+Create a `.env` file next to it with your Docker Hub namespace:
+
+```dotenv
+DOCKERHUB_USERNAME=your-dockerhub-username
+```
+
+Authenticate to Docker Hub using a personal access token with read access:
 
 ```bash
-git clone https://github.com/gby-anon/Wochenwerk-Server.git
-cd Wochenwerk-Server
+sudo docker login -u your-dockerhub-username
 ```
 
 Create the persistent data directory and make it writable by the container's
@@ -46,10 +53,11 @@ If your reverse proxy uses a different Docker network, change the network name
 in `compose.yaml` to match that existing network and attach both containers to
 it.
 
-Deploy the application from the directory containing `compose.yaml`:
+Pull and start the application:
 
 ```bash
-sudo docker compose up -d --build
+sudo docker compose pull
+sudo docker compose up -d
 sudo docker compose ps
 sudo docker compose logs -f wochenwerk
 ```
@@ -94,18 +102,19 @@ not expose this port or the unauthenticated application to the Internet.
 
 - Persistent database: `data/wochenwerk.sqlite` next to `compose.yaml` on the
   host, mounted as `/data/wochenwerk.sqlite` in the container.
-- Keep the `data/` directory out of version control; it contains household data.
+- Keep the `data/` directory and the `.env` file out of version control.
 - SQLite uses WAL mode. Use a SQLite-aware backup method (for example, SQLite's
   online backup API or `VACUUM INTO`) rather than copying only the main database
-  file while the application is running; committed changes may still be in the
-  WAL file.
+  file while the application is running; committed changes may still be in the WAL file.
 - The JSON export in the application is an additional recovery option, not a
   replacement for a consistent database backup.
-- To update an existing checkout, run these commands from its directory:
+- Every push to `main` publishes a new private `latest` image. Git tags starting
+  with `v` also publish version tags.
+- Update the running container from the deployment directory:
 
 ```bash
-git pull
-sudo docker compose up -d --build
+sudo docker compose pull
+sudo docker compose up -d
 ```
 
 ## Security
