@@ -14,7 +14,8 @@
     "test:e2e": "playwright test",
     "test:e2e:update": "playwright test --update-snapshots",
     "typecheck": "svelte-check --tsconfig ./tsconfig.json --threshold error",
-    "preflight": "node node_modules/@lautstark/design/installcheck.mjs"
+    "preflight": "node node_modules/@lautstark/design/installcheck.mjs",
+    "e2e:server": "node tools/e2e-server.mjs"
   },
   "dependencies": {
     "@diffusionstudio/piper-wasm": "^1.0.0",

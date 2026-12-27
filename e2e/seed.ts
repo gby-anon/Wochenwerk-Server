@@ -101,59 +101,32 @@ export type Seed = {
  * household would have reached by planning.
  */
 export async function seed(page: Page, data: Seed): Promise<void> {
-  await page.evaluate(async ({ data, key }) => {
-    const db = await new Promise<IDBDatabase>((ok, no) => {
-      const request = indexedDB.open("wochenwerk");
-      request.onsuccess = () => ok(request.result);
-      request.onerror = () => no(request.error);
-    });
-    const writing = db.transaction(["appointments", "cards", "people", "series", "settings"], "readwrite");
-    for (const record of data.appointments ?? []) writing.objectStore("appointments").put(record);
-    for (const record of data.cards ?? []) writing.objectStore("cards").put(record);
-    for (const record of data.people ?? []) writing.objectStore("people").put(record);
-    for (const record of data.series ?? []) writing.objectStore("series").put(record);
-    if (data.settings) writing.objectStore("settings").put({ ...data.settings, id: key, updatedAt: 1 });
-    await new Promise<void>((ok, no) => { writing.oncomplete = () => ok(); writing.onerror = () => no(writing.error); });
-    db.close();
-  }, { data, key: HOUSEHOLD });
+  const response = await page.evaluate(async data => fetch("/api/__test/reset", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data),
+  }), data);
+  if (!response.ok) throw new Error(`E2E seed failed: ${response.status} ${await response.text()}`);
 }
 
 /** The board at `/`, empty or with a week in it. */
 export async function openBoard(page: Page, data?: Seed): Promise<void> {
   await offline(page);
   await page.goto("/");
-  await expect(page.getByText("Diese Woche ist noch nichts geplant.")).toBeVisible();
-  if (!data) return;
-  await seed(page, data);
+  await seed(page, data ?? {});
   await page.reload();
-  if (data.appointments?.length || data.series?.length) await expect(board(page).getByText("DI", { exact: true })).toBeVisible();
+  await expect(page.getByText("Diese Woche ist noch nichts geplant.")).toBeVisible();
+  if (data?.appointments?.length || data?.series?.length) await expect(board(page).getByText("DI", { exact: true })).toBeVisible();
 }
 
 /** The calendar at `/kalender/`, empty or with a week in it. */
 export async function openCalendar(page: Page, data?: Seed): Promise<void> {
   await offline(page);
   await page.goto("/kalender/");
-  await expect(page.getByRole("button", { name: "＋ Termin" })).toBeVisible();
-  if (!data) return;
-  await seed(page, data);
+  await seed(page, data ?? {});
   await page.reload();
   await expect(page.getByRole("button", { name: "＋ Termin" })).toBeVisible();
-  if (data.appointments?.length || data.series?.length) await expect(page.getByText("Noch nichts geplant")).toBeHidden();
+  if (data?.appointments?.length || data?.series?.length) await expect(page.getByText("Noch nichts geplant")).toBeHidden();
 }
 
-/* ## The board, as words
- *
- * The board has no controls and no text a child reads, so it has no roles to
- * find things by. These three are the whole of what the board specs know about
- * its markup: a day is the section carrying the weekday's two letters, a card
- * is `.card` inside it, a whole-day bar is `.span`, and the tray over the slot
- * is `.offerbox`. Everything
- * else is asserted as position, size and colour — what a person sees. */
-export const board = (page: Page): Locator => page.getByRole("main", { name: "Wochenplan" });
-export const column = (page: Page, weekday: string): Locator =>
-  board(page).locator("section").filter({ has: page.getByText(weekday, { exact: true }) });
-export const cards = (day: Locator): Locator => day.locator(".card");
-export const tray = (page: Page): Locator => board(page).locator(".offerbox");
 /** The bars across the head of the week: what lasts all day, one per stretch. */
 export const bars = (page: Page): Locator => board(page).locator(".span");
 

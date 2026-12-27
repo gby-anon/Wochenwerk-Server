@@ -442,7 +442,6 @@ async function openMeteo(page: Page): Promise<string[]> {
 
 async function openWith(page: Page, data: Seed): Promise<void> {
   await page.goto("/");
-  await expect(page.getByText("Diese Woche ist noch nichts geplant.")).toBeVisible();
   await seed(page, data);
   await page.reload();
   await expect(board(page).getByText("DI", { exact: true })).toBeVisible();
