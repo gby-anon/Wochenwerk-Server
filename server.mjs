@@ -9,6 +9,7 @@ const root = fileURLToPath(new URL('./', import.meta.url));
 const dist = join(root, 'dist');
 const dataDir = process.env.DATA_DIR || '/data';
 const port = Number(process.env.PORT || 3000);
+const testMode = process.env.E2E_TEST_MODE === '1';
 await mkdir(dataDir, { recursive: true });
 const db = new DatabaseSync(join(dataDir, 'wochenwerk.sqlite'));
 db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
@@ -102,6 +103,28 @@ function snapshot() {
 }
 const server = createServer(async (req,res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  if (testMode && url.pathname === '/api/__test/reset' && req.method === 'POST') {
+    if (!sameOrigin(req)) return json(res,403,{error:'cross-origin request rejected'});
+    try {
+      const incoming = await body(req, 2 * 1024 * 1024);
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        db.exec('DELETE FROM records; DELETE FROM change_log;');
+        const groups = [
+          ['appointments', incoming.appointments], ['series', incoming.series],
+          ['cards', incoming.cards], ['people', incoming.people],
+          ['settings', incoming.settings ? [{ ...incoming.settings, id: 'e1257e11-0000-4000-a000-000000000000' }] : []],
+        ];
+        for (const [kind, records] of groups) for (const record of Array.isArray(records) ? records : []) {
+          if (!allowedKinds.has(kind) || !record || typeof record.id !== 'string') continue;
+          putRecord.run(kind, record.id, 1, JSON.stringify(record));
+          nextRevision.run(kind, record.id, 0);
+        }
+        db.exec('COMMIT');
+      } catch (error) { db.exec('ROLLBACK'); throw error; }
+      return json(res,200,{ revision: latestRevision.get().revision, records: snapshot() });
+    } catch (error) { return json(res,400,{error:error.message || 'invalid test data'}); }
+  }
   if (url.pathname === '/api/records' && req.method === 'GET') return json(res,200,{ revision: latestRevision.get().revision, records: snapshot() });
   if (url.pathname === '/api/bootstrap' && req.method === 'POST') {
     if (!sameOrigin(req)) return json(res,403,{error:'cross-origin request rejected'});

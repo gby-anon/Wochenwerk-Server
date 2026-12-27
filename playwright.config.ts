@@ -35,13 +35,13 @@ const ORIGIN = `http://127.0.0.1:${PORT}`;
  */
 export default defineConfig({
   testDir: "./e2e",
-  fullyParallel: true,
+  fullyParallel: false,
   forbidOnly: !!process.env.CI,
   /* No retries, here or in CI. A retry is how a flaky screenshot becomes a
      green one, and a visual baseline that passes on the second try is telling
      you nothing on the first. If a shot flickers, the mask is wrong. */
   retries: 0,
-  workers: process.env.CI ? 2 : undefined,
+  workers: 1,
   reporter: process.env.CI ? [["github"], ["list"]] : [["list"]],
 
   /*
@@ -107,9 +107,9 @@ export default defineConfig({
   ],
 
   webServer: {
-    command: `npx vite --port ${PORT} --strictPort --host 127.0.0.1`,
+    command: "npm run e2e:server",
     url: ORIGIN,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
     timeout: 60_000,
   },
 });

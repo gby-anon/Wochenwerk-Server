@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, type Locator, type Page } from "@playwright/test";
-import { HOUSEHOLD, type Appointment, type Card, type Person, type Series, type Settings, type SymbolRef } from "../src/model.js";
+import { type Appointment, type Card, type Person, type Series, type Settings, type SymbolRef } from "../src/model.js";
 
 /*
  * What the behaviour specs share: a fixed moment, an invented week, and the
