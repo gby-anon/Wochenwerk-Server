@@ -391,7 +391,11 @@ async function writeServerRecord(kind: ServerKind, id: string, record: any | nul
 }
 
 function queueServerRecord(kind: ServerKind, id: string, record: any | null, before: any | null = null): void {
-  if (serverHydrating || !serverStarted) return;
+  /* Server hydration writes directly to IndexedDB, never through keep/dropRecord.
+     Do not gate this queue on serverHydrating: an SSE read can hydrate one record
+     while an unrelated local write is being committed, and the global flag would
+     silently discard that write. */
+  if (!serverStarted) return;
   serverQueue = serverQueue.then(() => writeServerRecord(kind,id,record,before))
     .catch(error => {
       const detail = error instanceof Error ? error.message : String(error);
