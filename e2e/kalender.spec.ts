@@ -1077,9 +1077,16 @@ test("Feiertage: a Bundesland is chosen, the holidays stand in the week, and one
   let sheet = await openSettings(page);
   await expect(headingOf(sheet, "Feiertage")).toContainText("aus");
   const holidays = await panel(sheet, "Feiertage");
+  const syncDiagnostics: string[] = [];
+  page.on("console", message => {
+    if (message.type() === "error" && message.text().includes("Datensatz-Synchronisierung")) {
+      syncDiagnostics.push(message.text());
+    }
+  });
   await holidays.getByRole("switch", { name: "Feiertage im Kalender und auf dem Board" }).check();
   await holidays.getByRole("list", { name: "Bundesland" }).getByRole("button", { name: "Bayern" }).click();
   await expect(headingOf(sheet, "Feiertage")).toContainText("an · Bayern");
+  console.log("[holiday-sync-diagnostics]", syncDiagnostics.length ? syncDiagnostics.join("\\n") : "Keine fehlgeschlagenen Schreibvorgänge im Browser-Log.");
   /* One row per holiday, January to December, and what is off by default is off. */
   const list = holidays.getByRole("list", { name: "Feiertage" });
   await expect(list.getByRole("switch", { name: "Neujahr" })).toBeChecked();
