@@ -263,7 +263,21 @@ let serverHydrating = false;
 let serverStarted = false;
 let serverEvents: EventSource | undefined;
 let serverQueue: Promise<void> = Promise.resolve();
+let serverSyncError: unknown;
 const serverKey = (kind: ServerKind, id: string) => `${kind}/${id}`;
+
+/** Wait until every server write queued so far has settled, and surface failures. */
+export async function flushServerSync(): Promise<void> {
+  for (let pending: Promise<void> | undefined; pending !== serverQueue;) {
+    pending = serverQueue;
+    await pending;
+  }
+  if (serverSyncError) {
+    const error = serverSyncError;
+    serverSyncError = undefined;
+    throw error;
+  }
+}
 
 async function localServerRecords() {
   const database = await db();
@@ -374,7 +388,10 @@ async function writeServerRecord(kind: ServerKind, id: string, record: any | nul
 function queueServerRecord(kind: ServerKind, id: string, record: any | null, before: any | null = null): void {
   if (serverHydrating || !serverStarted) return;
   serverQueue = serverQueue.then(() => writeServerRecord(kind,id,record,before))
-    .catch(error => console.error("Wochenwerk: Datensatz-Synchronisierung fehlgeschlagen", error));
+    .catch(error => {
+      serverSyncError = error;
+      console.error("Wochenwerk: Datensatz-Synchronisierung fehlgeschlagen", error);
+    });
 }
 
 async function syncAllServerRecords(): Promise<void> {

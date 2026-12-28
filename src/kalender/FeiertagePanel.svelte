@@ -10,7 +10,7 @@
      holidays, not days: Easter is one row for its Sunday and its Monday. */
   import { BUNDESLAENDER, HOLIDAYS, holidayIn, landName, landOf, nextDates, type Bundesland, type Holiday } from "../holidays.js";
   import { dayLabel, iso, type SymbolRef } from "../model.js";
-  import { settings } from "../db.js";
+  import { flushServerSync, settings } from "../db.js";
   import { pictures } from "../symbols.js";
   import { load } from "../store.svelte.js";
   import { landOfRules, moveTo, pictureOf, repicture, rulesFrom, switchOff, toggle, type Rule } from "./feiertage.js";
@@ -67,7 +67,7 @@
   async function act(work: () => Promise<void>, line: string) {
     if (busy) return;
     busy = true;
-    try { await work(); await read(); await load(); if (line) say(line); }
+    try { await work(); await flushServerSync(); await read(); await load(); if (line) say(line); }
     catch (error) { say(`Das ging nicht: ${(error as Error)?.message ?? "unbekannter Fehler"}`); }
     finally { busy = false; }
   }

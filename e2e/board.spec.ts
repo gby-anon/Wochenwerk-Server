@@ -446,16 +446,21 @@ async function openMeteo(page: Page): Promise<string[]> {
   return asked;
 }
 
-async function openWith(page: Page, data: Seed): Promise<void> {
+async function openWith(page: Page, data: Seed, asked?: string[]): Promise<void> {
   await page.goto("/");
+  await expect(board(page).getByText("DI", { exact: true })).toBeVisible();
+  /* Let the first page finish its initial render before measuring requests for
+     the fixture below. It may still reflect the previous server snapshot. */
+  await page.waitForTimeout(100);
   await seed(page, data);
+  if (asked) asked.length = 0;
   await page.reload();
   await expect(board(page).getByText("DI", { exact: true })).toBeVisible();
 }
 
 test("with the weather switched on, today's head carries it and the announcement says it after the day", async ({ page }) => {
   const asked = await openMeteo(page);
-  await openWith(page, { ...week(), settings: { voice: VOICE, weather: { lat: 51.2, lon: 10.4 } } });
+  await openWith(page, { ...week(), settings: { voice: VOICE, weather: { lat: 51.2, lon: 10.4 } } }, asked);
   const mark = column(page, "DI").locator("header .weather");
   await expect(mark).toHaveAttribute("data-sky", "regen");
   await expect(mark).toContainText("14°");
@@ -473,7 +478,7 @@ test("with the weather switched on, today's head carries it and the announcement
 
 test("without a place the board shows no weather and asks nobody for one", async ({ page }) => {
   const asked = await openMeteo(page);
-  await openWith(page, week());
+  await openWith(page, week(), asked);
   await expect(column(page, "DI")).toContainText("09:30");
   await expect(board(page).locator(".weather")).toHaveCount(0);
   await page.keyboard.press("Space");
