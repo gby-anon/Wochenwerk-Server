@@ -1086,11 +1086,11 @@ test("Feiertage: a Bundesland is chosen, the holidays stand in the week, and one
   });
   page.on("response", async response => {
     const request = response.request();
-    if (request.method() !== "PATCH" || !/\\/api\\/records\\/series\\//.test(response.url())) return;
+    if (request.method() !== "PATCH" || !/\/api\/records\/series\//.test(response.url())) return;
     holidayRequests.push(`${response.status()} ${request.url()} ${response.status() >= 400 ? await response.text() : "OK"}`);
   });
   page.on("requestfailed", request => {
-    if (request.method() === "PATCH" && /\\/api\\/records\\/series\\//.test(request.url())) {
+    if (request.method() === "PATCH" && /\/api\/records\/series\//.test(request.url())) {
       holidayRequests.push(`FAILED ${request.url()} ${request.failure()?.errorText ?? "unknown"}`);
     }
   });
