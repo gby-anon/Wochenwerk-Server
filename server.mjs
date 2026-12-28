@@ -10,6 +10,9 @@ const dist = join(root, 'dist');
 const dataDir = process.env.DATA_DIR || '/data';
 const port = Number(process.env.PORT || 3000);
 const testMode = process.env.E2E_TEST_MODE === '1';
+/* An intentionally empty E2E reset must not be repopulated from the browser's
+   previous IndexedDB mirror by the first-load bootstrap. */
+let testResetIsEmpty = false;
 await mkdir(dataDir, { recursive: true });
 const db = new DatabaseSync(join(dataDir, 'wochenwerk.sqlite'));
 db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
@@ -122,6 +125,7 @@ const server = createServer(async (req,res) => {
         }
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }
+      testResetIsEmpty = snapshot().length === 0;
       return json(res,200,{ revision: latestRevision.get().revision, records: snapshot() });
     } catch (error) { return json(res,400,{error:error.message || 'invalid test data'}); }
   }
@@ -131,7 +135,7 @@ const server = createServer(async (req,res) => {
     try {
       const incoming=await body(req);
       const tx=db.prepare('SELECT COUNT(*) AS count FROM records').get();
-      if (tx.count === 0) {
+      if (tx.count === 0 && !(testMode && testResetIsEmpty)) {
         db.exec('BEGIN IMMEDIATE');
         try {
           for (const item of (Array.isArray(incoming.records) ? incoming.records : [])) {
@@ -141,6 +145,7 @@ const server = createServer(async (req,res) => {
           db.exec('COMMIT');
         } catch (error) { db.exec('ROLLBACK'); throw error; }
       }
+      testResetIsEmpty = false;
       return json(res,200,{revision:latestRevision.get().revision,records:snapshot()});
     } catch (error) { return json(res,400,{error:error.message || 'invalid request'}); }
   }
