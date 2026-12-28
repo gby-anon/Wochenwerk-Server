@@ -1108,15 +1108,27 @@ test("Feiertage: a Bundesland is chosen, the holidays stand in the week, and one
      set and the one-day skip before reloading. The UI is optimistic; a reload
      reads the canonical server snapshot, not the browser's pending writes. */
   const expectedRules = HOLIDAYS.filter(holiday => holiday.on && holidayIn(holiday.id, "BY", 2026)).length - 1;
-  await expect.poll(async () => {
+  const serverRecords = async () => {
     const response = await page.request.get("/api/records");
-    if (!response.ok()) return -1;
-    const state = await response.json() as { records: { kind: string; record: any }[] };
-    const rules = state.records.filter(item => item.kind === "series" && item.record?.pattern?.kind === "holiday");
-    const bavarian = rules.filter(item => item.record.pattern.land === "BY");
-    const heiligabend = bavarian.find(item => item.record.pattern.holiday === "heiligabend");
-    return bavarian.length === expectedRules && heiligabend?.record.skipped?.includes("2026-12-24") ? bavarian.length : -1;
+    if (!response.ok()) throw new Error(`SQLite snapshot failed: ${response.status()}`);
+    return (await response.json() as { records: { kind: string; record: any }[] }).records;
+  };
+  /* Keep the two persistence promises separate: a missing rule and a missing
+     one-day skip are different failures and need different fixes. */
+  await expect.poll(async () => {
+    const records = await serverRecords();
+    return records.filter(item => item.kind === "series"
+      && item.record?.pattern?.kind === "holiday"
+      && item.record.pattern.land === "BY").length;
   }, { timeout: 10_000 }).toBe(expectedRules);
+  await expect.poll(async () => {
+    const records = await serverRecords();
+    const heiligabend = records.find(item => item.kind === "series"
+      && item.record?.pattern?.kind === "holiday"
+      && item.record.pattern.land === "BY"
+      && item.record.pattern.holiday === "heiligabend");
+    return heiligabend?.record.skipped?.includes("2026-12-24") ?? false;
+  }, { timeout: 10_000 }).toBe(true);
 
   /* And it stays a setting of the calendar, not of this visit. */
   await page.reload();
