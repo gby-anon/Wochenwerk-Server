@@ -1103,6 +1103,20 @@ test("Feiertage: a Bundesland is chosen, the holidays stand in the week, and one
   await expect(inWeek(page, "Heiligabend")).toHaveCount(0);
   await expect(inWeek(page, "Weihnachten")).toBeVisible();
 
+  /* Wait for the async browser-to-SQLite queue to land the complete rule
+     set and the one-day skip before reloading. The UI is optimistic; a reload
+     reads the canonical server snapshot, not the browser's pending writes. */
+  const expectedRules = HOLIDAYS.filter(holiday => holiday.on && holidayIn(holiday.id, "BY", 2026)).length - 1;
+  await expect.poll(async () => {
+    const response = await page.request.get("/api/records");
+    if (!response.ok()) return -1;
+    const state = await response.json() as { records: { kind: string; record: any }[] };
+    const rules = state.records.filter(item => item.kind === "series" && item.record?.pattern?.kind === "holiday");
+    const bavarian = rules.filter(item => item.record.pattern.land === "BY");
+    const heiligabend = bavarian.find(item => item.record.pattern.holiday === "heiligabend");
+    return bavarian.length === expectedRules && heiligabend?.record.skipped?.includes("2026-12-24") ? bavarian.length : -1;
+  }, { timeout: 10_000 }).toBe(expectedRules);
+
   /* And it stays a setting of the calendar, not of this visit. */
   await page.reload();
   sheet = await openSettings(page);

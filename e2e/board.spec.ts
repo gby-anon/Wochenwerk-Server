@@ -407,8 +407,11 @@ test("a first load that lost its bundle tries again by itself, and the board arr
   await offline(page);
   await page.goto("/");
   await seed(page, {});
+  const entry = await page.locator('script[type="module"]').getAttribute("src");
+  expect(entry, "the production HTML points at its built module").toBeTruthy();
+  const bundlePath = new URL(entry!, page.url()).pathname;
   let refused = 0;
-  await page.route("**/src/main.ts", route => (refused++ === 0 ? route.abort() : route.fallback()));
+  await page.route(`**${bundlePath}`, route => (refused++ === 0 ? route.abort() : route.fallback()));
   await page.reload();
   await expect(page.getByText("Diese Woche ist noch nichts geplant.")).toBeVisible({ timeout: 15_000 });
   expect(refused).toBe(2);
