@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { at, openCalendar, person, stubSpeech, timed, TUESDAY, WEEK } from "./seed.js";
 import { HOUSEHOLD } from "../src/model.js";
+import { HOLIDAYS, holidayIn } from "../src/holidays.js";
 
 /*
  * The calendar, as a person uses it.
