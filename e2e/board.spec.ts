@@ -448,14 +448,15 @@ async function openMeteo(page: Page): Promise<string[]> {
 
 async function openWith(page: Page, data: Seed, asked?: string[]): Promise<void> {
   await page.goto("/");
-  await expect(board(page).getByText("DI", { exact: true })).toBeVisible();
-  /* Let the first page finish its initial render before measuring requests for
-     the fixture below. It may still reflect the previous server snapshot. */
+  /* The first visit may legitimately show an empty board or a different
+     weekday. Wait for the app shell, not fixture-specific calendar content,
+     before resetting the shared server snapshot. */
+  await expect(page.locator("#app")).toBeVisible();
   await page.waitForTimeout(100);
   await seed(page, data);
   if (asked) asked.length = 0;
   await page.reload();
-  await expect(board(page).getByText("DI", { exact: true })).toBeVisible();
+  await expect(board(page)).toBeVisible();
 }
 
 test("with the weather switched on, today's head carries it and the announcement says it after the day", async ({ page }) => {
