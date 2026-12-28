@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { at, openCalendar, person, stubSpeech, timed, TUESDAY, WEEK } from "./seed.js";
 import { HOUSEHOLD } from "../src/model.js";
+import { HOLIDAYS, holidayIn } from "../src/holidays.js";
 
 /*
  * The calendar, as a person uses it.
@@ -750,9 +751,9 @@ test("the weather is off until a place is searched for and picked, and the place
   await expect(weather.getByRole("searchbox", { name: "Ort" })).toBeVisible();
   /* One decimal and no more: about ten kilometres, a town and not a street. */
   const stored = await page.evaluate(async key => {
-    const db = await new Promise<IDBDatabase>((ok, no) => { const r = indexedDB.open("wochenwerk"); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
-    const read = db.transaction("settings").objectStore("settings").get(key);
-    return new Promise<unknown>(ok => { read.onsuccess = () => { ok((read.result as { weather?: unknown }).weather); db.close(); }; });
+    const response = await fetch(`/api/records/settings/${key}`);
+    const value = await response.json();
+    return value.record.weather;
   }, HOUSEHOLD);
   expect(stored).toEqual({ lat: 50.1, lon: 8.7, name: "Musterstadt", where: "Hessen, Deutschland" });
 
@@ -1102,6 +1103,32 @@ test("Feiertage: a Bundesland is chosen, the holidays stand in the week, and one
   await expect(day).toBeHidden();
   await expect(inWeek(page, "Heiligabend")).toHaveCount(0);
   await expect(inWeek(page, "Weihnachten")).toBeVisible();
+
+  /* Wait for the async browser-to-SQLite queue to land the complete rule
+     set and the one-day skip before reloading. The UI is optimistic; a reload
+     reads the canonical server snapshot, not the browser's pending writes. */
+  const expectedRules = HOLIDAYS.filter(holiday => holiday.on && holidayIn(holiday.id, "BY", 2026)).length - 1;
+  const serverRecords = async () => {
+    const response = await page.request.get("/api/records");
+    if (!response.ok()) throw new Error(`SQLite snapshot failed: ${response.status()}`);
+    return (await response.json() as { records: { kind: string; record: any }[] }).records;
+  };
+  /* Keep the two persistence promises separate: a missing rule and a missing
+     one-day skip are different failures and need different fixes. */
+  await expect.poll(async () => {
+    const records = await serverRecords();
+    return records.filter(item => item.kind === "series"
+      && item.record?.pattern?.kind === "holiday"
+      && item.record.pattern.land === "BY").length;
+  }, { timeout: 10_000 }).toBe(expectedRules);
+  await expect.poll(async () => {
+    const records = await serverRecords();
+    const heiligabend = records.find(item => item.kind === "series"
+      && item.record?.pattern?.kind === "holiday"
+      && item.record.pattern.land === "BY"
+      && item.record.pattern.holiday === "heiligabend");
+    return heiligabend?.record.skipped?.includes("2026-12-24") ?? false;
+  }, { timeout: 10_000 }).toBe(true);
 
   /* And it stays a setting of the calendar, not of this visit. */
   await page.reload();

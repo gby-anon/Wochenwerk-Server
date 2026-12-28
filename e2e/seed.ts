@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, type Locator, type Page } from "@playwright/test";
-import { HOUSEHOLD, type Appointment, type Card, type Person, type Series, type Settings, type SymbolRef } from "../src/model.js";
+import { type Appointment, type Card, type Person, type Series, type Settings, type SymbolRef } from "../src/model.js";
 
 /*
  * What the behaviour specs share: a fixed moment, an invented week, and the
@@ -93,48 +93,42 @@ export type Seed = {
 };
 
 /**
- * Write records into the product's own database. The page must have opened the
- * route once already, so the database exists in the product's version.
- *
- * The store names and the settings key are src/db.ts's — the one place this
- * suite reaches past the screen, and it does so only to arrive at a state a
- * household would have reached by planning.
+ * Seed canonical records through the isolated E2E server. The test server owns
+ * SQLite; writing IndexedDB directly would bypass the production sync path and
+ * leave the browser and server with different state.
  */
 export async function seed(page: Page, data: Seed): Promise<void> {
-  await page.evaluate(async ({ data, key }) => {
-    const db = await new Promise<IDBDatabase>((ok, no) => {
-      const request = indexedDB.open("wochenwerk");
-      request.onsuccess = () => ok(request.result);
-      request.onerror = () => no(request.error);
+  const result = await page.evaluate(async data => {
+    const response = await fetch("/api/__test/reset", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(data),
     });
-    const writing = db.transaction(["appointments", "cards", "people", "series", "settings"], "readwrite");
-    for (const record of data.appointments ?? []) writing.objectStore("appointments").put(record);
-    for (const record of data.cards ?? []) writing.objectStore("cards").put(record);
-    for (const record of data.people ?? []) writing.objectStore("people").put(record);
-    for (const record of data.series ?? []) writing.objectStore("series").put(record);
-    if (data.settings) writing.objectStore("settings").put({ ...data.settings, id: key, updatedAt: 1 });
-    await new Promise<void>((ok, no) => { writing.oncomplete = () => ok(); writing.onerror = () => no(writing.error); });
-    db.close();
-  }, { data, key: HOUSEHOLD });
+    const text = await response.text();
+    return { ok: response.ok, status: response.status, text };
+  }, data);
+  if (!result.ok) throw new Error(`E2E reset failed: ${result.status} ${result.text}`);
 }
 
 /** The board at `/`, empty or with a week in it. */
-export async function openBoard(page: Page, data?: Seed): Promise<void> {
+export async function openBoard(page: Page, data: Seed = {}): Promise<void> {
   await offline(page);
+  /* Establish the app origin before calling the test API. Reset even for an
+     empty fixture: server state is shared by all pages in this test process. */
   await page.goto("/");
-  await expect(page.getByText("Diese Woche ist noch nichts geplant.")).toBeVisible();
-  if (!data) return;
   await seed(page, data);
   await page.reload();
-  if (data.appointments?.length || data.series?.length) await expect(board(page).getByText("DI", { exact: true })).toBeVisible();
+  if (data.appointments?.length || data.series?.length) {
+    await expect(board(page).getByText("DI", { exact: true })).toBeVisible();
+  } else {
+    await expect(page.getByText("Diese Woche ist noch nichts geplant.")).toBeVisible();
+  }
 }
 
 /** The calendar at `/kalender/`, empty or with a week in it. */
-export async function openCalendar(page: Page, data?: Seed): Promise<void> {
+export async function openCalendar(page: Page, data: Seed = {}): Promise<void> {
   await offline(page);
   await page.goto("/kalender/");
-  await expect(page.getByRole("button", { name: "＋ Termin" })).toBeVisible();
-  if (!data) return;
   await seed(page, data);
   await page.reload();
   await expect(page.getByRole("button", { name: "＋ Termin" })).toBeVisible();

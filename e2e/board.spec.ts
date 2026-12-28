@@ -401,12 +401,18 @@ test("Ctrl+Shift+F asks for the whole screen and keeps it lit, and asks again to
 /* ## Arriving */
 
 test("a first load that lost its bundle tries again by itself, and the board arrives", async ({ page }) => {
-  /* The wall at boot: the page came, the code behind it did not — the WLAN was
-     a second late. Nobody stands there to press F5. */
+  /* Reset the canonical server state before simulating a failed bundle request.
+     The first navigation establishes the origin; the second exercises the
+     watchdog without depending on data left by an earlier spec. */
   await offline(page);
-  let refused = 0;
-  await page.route("**/src/main.ts", route => (refused++ === 0 ? route.abort() : route.fallback()));
   await page.goto("/");
+  await seed(page, {});
+  const entry = await page.locator('script[type="module"]').getAttribute("src");
+  expect(entry, "the production HTML points at its built module").toBeTruthy();
+  const bundlePath = new URL(entry!, page.url()).pathname;
+  let refused = 0;
+  await page.route(`**${bundlePath}`, route => (refused++ === 0 ? route.abort() : route.fallback()));
+  await page.reload();
   await expect(page.getByText("Diese Woche ist noch nichts geplant.")).toBeVisible({ timeout: 15_000 });
   expect(refused).toBe(2);
 });
@@ -440,17 +446,22 @@ async function openMeteo(page: Page): Promise<string[]> {
   return asked;
 }
 
-async function openWith(page: Page, data: Seed): Promise<void> {
+async function openWith(page: Page, data: Seed, asked?: string[]): Promise<void> {
   await page.goto("/");
-  await expect(page.getByText("Diese Woche ist noch nichts geplant.")).toBeVisible();
+  /* The first visit may legitimately show an empty board or a different
+     weekday. Wait for the app shell, not fixture-specific calendar content,
+     before resetting the shared server snapshot. */
+  await expect(page.locator("#app")).toBeVisible();
+  await page.waitForTimeout(100);
   await seed(page, data);
+  if (asked) asked.length = 0;
   await page.reload();
-  await expect(board(page).getByText("DI", { exact: true })).toBeVisible();
+  await expect(board(page)).toBeVisible();
 }
 
 test("with the weather switched on, today's head carries it and the announcement says it after the day", async ({ page }) => {
   const asked = await openMeteo(page);
-  await openWith(page, { ...week(), settings: { voice: VOICE, weather: { lat: 51.2, lon: 10.4 } } });
+  await openWith(page, { ...week(), settings: { voice: VOICE, weather: { lat: 51.2, lon: 10.4 } } }, asked);
   const mark = column(page, "DI").locator("header .weather");
   await expect(mark).toHaveAttribute("data-sky", "regen");
   await expect(mark).toContainText("14°");
@@ -468,7 +479,7 @@ test("with the weather switched on, today's head carries it and the announcement
 
 test("without a place the board shows no weather and asks nobody for one", async ({ page }) => {
   const asked = await openMeteo(page);
-  await openWith(page, week());
+  await openWith(page, week(), asked);
   await expect(column(page, "DI")).toContainText("09:30");
   await expect(board(page).locator(".weather")).toHaveCount(0);
   await page.keyboard.press("Space");

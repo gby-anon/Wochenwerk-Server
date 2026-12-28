@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { board, bornOn, cardSays, clock, dateLabel, dayLabel, edgesOn, iso, minute, samePattern,
     strays, titleOf, type Pattern, type Person, type SymbolRef } from "../model.js";
-  import { createSeries, dropSeries, editSeries, put, reachOf, remove, repattern, reshapeOf, restretch, restretchOf, seriesFrom, uuid, type Times } from "../db.js";
+  import { createSeries, dropSeries, editSeries, flushServerSync, put, reachOf, remove, repattern, reshapeOf, restretch, restretchOf, seriesFrom, uuid, type Times } from "../db.js";
   import { cardById, load, shown } from "../store.svelte.js";
   import { addressee } from "../announce.js";
   import { prepare } from "../speech.js";
@@ -199,7 +199,13 @@
   }
   async function gone(drop: () => Promise<unknown>) {
     s.erasing = true;
-    try { await drop(); } finally { s.erasing = false; }
+    try {
+      await drop();
+      /* A delete of a derived series day changes the series rule, not a stored
+         appointment. Wait for that queued rule patch before closing the sheet:
+         the visible deletion and the canonical SQLite state must agree. */
+      await flushServerSync();
+    } finally { s.erasing = false; }
     handle.close();
     s.done();
   }
