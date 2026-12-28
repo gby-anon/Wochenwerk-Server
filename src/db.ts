@@ -353,7 +353,7 @@ function makeFieldPatch(before: any | null, after: any): FieldPatch {
 }
 
 async function writeServerRecord(kind: ServerKind, id: string, record: any | null, before: any | null): Promise<void> {
-  if (!serverStarted || serverHydrating) return;
+  if (!serverStarted) return;
   if (record === null) {
     const key = serverKey(kind,id);
     const expectedRevision = serverRevisions.get(key) ?? 0;
