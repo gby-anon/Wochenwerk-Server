@@ -1077,9 +1077,48 @@ test("Feiertage: a Bundesland is chosen, the holidays stand in the week, and one
   let sheet = await openSettings(page);
   await expect(headingOf(sheet, "Feiertage")).toContainText("aus");
   const holidays = await panel(sheet, "Feiertage");
+  const syncDiagnostics: string[] = [];
+  const holidayRequests: string[] = [];
+  page.on("console", message => {
+    if (message.type() === "error" && message.text().includes("Datensatz-Synchronisierung")) {
+      syncDiagnostics.push(message.text());
+    }
+  });
+  page.on("response", async response => {
+    const request = response.request();
+    if (request.method() !== "PATCH" || !/\/api\/records\/series\//.test(response.url())) return;
+    holidayRequests.push(`${response.status()} ${request.url()} ${response.status() >= 400 ? await response.text() : "OK"}`);
+  });
+  page.on("requestfailed", request => {
+    if (request.method() === "PATCH" && /\/api\/records\/series\//.test(request.url())) {
+      holidayRequests.push(`FAILED ${request.url()} ${request.failure()?.errorText ?? "unknown"}`);
+    }
+  });
   await holidays.getByRole("switch", { name: "Feiertage im Kalender und auf dem Board" }).check();
   await holidays.getByRole("list", { name: "Bundesland" }).getByRole("button", { name: "Bayern" }).click();
   await expect(headingOf(sheet, "Feiertage")).toContainText("an · Bayern");
+  await page.waitForTimeout(250);
+  const localHolidayCount = await page.evaluate(async () => {
+    const request = indexedDB.open("wochenwerk");
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      const transaction = database.transaction("series", "readonly");
+      const records = await new Promise<any[]>((resolve, reject) => {
+        const get = transaction.objectStore("series").getAll();
+        get.onsuccess = () => resolve(get.result);
+        get.onerror = () => reject(get.error);
+      });
+      return records.filter(record => record?.pattern?.kind === "holiday" && record.pattern.land === "BY").length;
+    } finally { database.close(); }
+  });
+  console.log("[holiday-sync-diagnostics]", JSON.stringify({
+    browserErrors: syncDiagnostics,
+    holidayPatchResponses: holidayRequests,
+    localHolidayCount,
+  }));
   /* One row per holiday, January to December, and what is off by default is off. */
   const list = holidays.getByRole("list", { name: "Feiertage" });
   await expect(list.getByRole("switch", { name: "Neujahr" })).toBeChecked();

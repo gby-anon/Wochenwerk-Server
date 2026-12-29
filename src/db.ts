@@ -259,11 +259,10 @@ const serverStores: Record<ServerKind, Kept | "settings"> = {
   appointments: "appointments", series: "series", cards: "cards", people: "people", settings: "settings",
 };
 const serverRevisions = new Map<string, number>();
-let serverHydrating = false;
 let serverStarted = false;
 let serverEvents: EventSource | undefined;
 let serverQueue: Promise<void> = Promise.resolve();
-let serverSyncError: unknown;
+const serverSyncErrors: string[] = [];
 const serverKey = (kind: ServerKind, id: string) => `${kind}/${id}`;
 
 /** Wait until every server write queued so far has settled, and surface failures. */
@@ -272,10 +271,9 @@ export async function flushServerSync(): Promise<void> {
     pending = serverQueue;
     await pending;
   }
-  if (serverSyncError) {
-    const error = serverSyncError;
-    serverSyncError = undefined;
-    throw error;
+  if (serverSyncErrors.length) {
+    const errors = serverSyncErrors.splice(0);
+    throw new Error(errors.join("\n"));
   }
 }
 
@@ -296,13 +294,10 @@ async function localServerRecords() {
 
 async function applyServerRecord(kind: ServerKind, id: string, record: any | null): Promise<void> {
   const database = await db();
-  serverHydrating = true;
-  try {
-    const store = serverStores[kind];
-    if (record) await database.put(store as never, record as never);
-    else await database.delete(store as never, id as never);
-    changed.touched();
-  } finally { serverHydrating = false; }
+  const store = serverStores[kind];
+  if (record) await database.put(store as never, record as never);
+  else await database.delete(store as never, id as never);
+  changed.touched();
 }
 
 async function readServerRecord(kind: ServerKind, id: string): Promise<void> {
@@ -354,7 +349,7 @@ function makeFieldPatch(before: any | null, after: any): FieldPatch {
 }
 
 async function writeServerRecord(kind: ServerKind, id: string, record: any | null, before: any | null): Promise<void> {
-  if (!serverStarted || serverHydrating) return;
+  if (!serverStarted) return;
   if (record === null) {
     const key = serverKey(kind,id);
     const expectedRevision = serverRevisions.get(key) ?? 0;
@@ -367,7 +362,10 @@ async function writeServerRecord(kind: ServerKind, id: string, record: any | nul
       await readServerRecord(kind,id);
       return;
     }
-    if (!response.ok) throw new Error(`Serverdatensatz konnte nicht gelöscht werden (${response.status}).`);
+    if (!response.ok) {
+      const detail = (await response.text()).slice(0, 1000);
+      throw new Error(`DELETE ${key} fehlgeschlagen: HTTP ${response.status}${detail ? ` – ${detail}` : ""}`);
+    }
     const result = await response.json() as { revision: number };
     serverRevisions.set(key,result.revision);
     return;
@@ -380,17 +378,23 @@ async function writeServerRecord(kind: ServerKind, id: string, record: any | nul
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ patch }),
   });
-  if (!response.ok) throw new Error(`Serverdatensatz konnte nicht gespeichert werden (${response.status}).`);
+  if (!response.ok) {
+    const detail = (await response.text()).slice(0, 1000);
+    throw new Error(`PATCH ${key} fehlgeschlagen: HTTP ${response.status}${detail ? ` – ${detail}` : ""}`);
+  }
   const result = await response.json() as { revision: number };
   serverRevisions.set(key,result.revision);
 }
 
 function queueServerRecord(kind: ServerKind, id: string, record: any | null, before: any | null = null): void {
-  if (serverHydrating || !serverStarted) return;
+  /* Server hydration writes directly to IndexedDB, never through keep/dropRecord.
+     Local writes must always reach this queue once server sync has started. */
+  if (!serverStarted) return;
   serverQueue = serverQueue.then(() => writeServerRecord(kind,id,record,before))
     .catch(error => {
-      serverSyncError = error;
-      console.error("Wochenwerk: Datensatz-Synchronisierung fehlgeschlagen", error);
+      const detail = error instanceof Error ? error.message : String(error);
+      serverSyncErrors.push(detail);
+      console.error("Wochenwerk: Datensatz-Synchronisierung fehlgeschlagen", detail);
     });
 }
 
@@ -419,18 +423,15 @@ export async function initializeServerSync(): Promise<void> {
     if (!bootstrap.ok) throw new Error(`Serverinitialisierung fehlgeschlagen (${bootstrap.status}).`);
     state = await bootstrap.json();
   }
-  serverHydrating = true;
-  try {
-    const database = await db();
-    const tx = database.transaction(["appointments", "series", "cards", "people", "settings"], "readwrite");
-    for (const name of ["appointments", "series", "cards", "people", "settings"] as const) await tx.objectStore(name).clear();
-    for (const item of state.records) {
-      serverRevisions.set(serverKey(item.kind,item.id),item.revision);
-      await tx.objectStore(serverStores[item.kind] as never).put(item.record as never);
-    }
-    await tx.done;
-    changed.touched();
-  } finally { serverHydrating = false; }
+  const database = await db();
+  const tx = database.transaction(["appointments", "series", "cards", "people", "settings"], "readwrite");
+  for (const name of ["appointments", "series", "cards", "people", "settings"] as const) await tx.objectStore(name).clear();
+  for (const item of state.records) {
+    serverRevisions.set(serverKey(item.kind,item.id),item.revision);
+    await tx.objectStore(serverStores[item.kind] as never).put(item.record as never);
+  }
+  await tx.done;
+  changed.touched();
   serverStarted = true;
   serverEvents = new EventSource("/api/events");
   serverEvents.onmessage = event => {
