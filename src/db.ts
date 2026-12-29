@@ -259,7 +259,6 @@ const serverStores: Record<ServerKind, Kept | "settings"> = {
   appointments: "appointments", series: "series", cards: "cards", people: "people", settings: "settings",
 };
 const serverRevisions = new Map<string, number>();
-let serverHydrating = false;
 let serverStarted = false;
 let serverEvents: EventSource | undefined;
 let serverQueue: Promise<void> = Promise.resolve();
@@ -295,13 +294,10 @@ async function localServerRecords() {
 
 async function applyServerRecord(kind: ServerKind, id: string, record: any | null): Promise<void> {
   const database = await db();
-  serverHydrating = true;
-  try {
-    const store = serverStores[kind];
-    if (record) await database.put(store as never, record as never);
-    else await database.delete(store as never, id as never);
-    changed.touched();
-  } finally { serverHydrating = false; }
+  const store = serverStores[kind];
+  if (record) await database.put(store as never, record as never);
+  else await database.delete(store as never, id as never);
+  changed.touched();
 }
 
 async function readServerRecord(kind: ServerKind, id: string): Promise<void> {
@@ -392,9 +388,7 @@ async function writeServerRecord(kind: ServerKind, id: string, record: any | nul
 
 function queueServerRecord(kind: ServerKind, id: string, record: any | null, before: any | null = null): void {
   /* Server hydration writes directly to IndexedDB, never through keep/dropRecord.
-     Do not gate this queue on serverHydrating: an SSE read can hydrate one record
-     while an unrelated local write is being committed, and the global flag would
-     silently discard that write. */
+     Local writes must always reach this queue once server sync has started. */
   if (!serverStarted) return;
   serverQueue = serverQueue.then(() => writeServerRecord(kind,id,record,before))
     .catch(error => {
@@ -429,18 +423,15 @@ export async function initializeServerSync(): Promise<void> {
     if (!bootstrap.ok) throw new Error(`Serverinitialisierung fehlgeschlagen (${bootstrap.status}).`);
     state = await bootstrap.json();
   }
-  serverHydrating = true;
-  try {
-    const database = await db();
-    const tx = database.transaction(["appointments", "series", "cards", "people", "settings"], "readwrite");
-    for (const name of ["appointments", "series", "cards", "people", "settings"] as const) await tx.objectStore(name).clear();
-    for (const item of state.records) {
-      serverRevisions.set(serverKey(item.kind,item.id),item.revision);
-      await tx.objectStore(serverStores[item.kind] as never).put(item.record as never);
-    }
-    await tx.done;
-    changed.touched();
-  } finally { serverHydrating = false; }
+  const database = await db();
+  const tx = database.transaction(["appointments", "series", "cards", "people", "settings"], "readwrite");
+  for (const name of ["appointments", "series", "cards", "people", "settings"] as const) await tx.objectStore(name).clear();
+  for (const item of state.records) {
+    serverRevisions.set(serverKey(item.kind,item.id),item.revision);
+    await tx.objectStore(serverStores[item.kind] as never).put(item.record as never);
+  }
+  await tx.done;
+  changed.touched();
   serverStarted = true;
   serverEvents = new EventSource("/api/events");
   serverEvents.onmessage = event => {
