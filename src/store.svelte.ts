@@ -41,15 +41,21 @@ let current = $state.raw<Week>(empty);
 export const shown = (): Week => current;
 
 /* Which `load()` is the latest. A week stepped away from may still be resolving
-   its pictures, and it must not draw them — or itself — over the one now shown. */
+   its pictures, and it must not draw them — or itself — over the one now shown.
+   Keep the requested offset separately from the rendered week: boot finishes
+   server/folder initialization after the page is already interactive. If someone
+   navigates meanwhile, its initial load must honour that request rather than
+   reset the calendar to this week. */
 let asked = 0;
+let requestedOffset = 0;
 
 /** Read the week at an offset from this one and tell everybody watching. */
 /* Twice: once with the pictures already known, so the week is on screen as soon
    as IndexedDB has answered, and once more when the rest are resolved. Waiting for
    the pictures first meant that with METACOM connected as a ZIP the first picture
    unpacked the whole archive while the page showed an empty week. ADR 004. */
-export async function load(offset = current.offset): Promise<Week> {
+export async function load(offset = requestedOffset): Promise<Week> {
+  requestedOffset = offset;
   const mine = ++asked;
   const monday = addDays(mondayOf(new Date()), offset * 7);
   const [appointments, people, cardList, seriesList] = await Promise.all([
